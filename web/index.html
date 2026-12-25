@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AgentShield — Real-Time AI Agent Security Firewall</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="m9 12 2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">AgentShield</h1>
+          <p class="brand-sub">Sub-Millisecond Prompt Injection, Tool-Call &amp; DLP Firewall for AI Agents</p>
+        </div>
+      </div>
+
+      <div class="header-pills">
+        <span class="pill"><span class="status-dot" id="engineDot"></span><span id="engineStatus">Detecting runtime...</span></span>
+        <span class="pill">OWASP LLM01 · LLM02 · LLM05 · LLM06 · LLM07</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="nav-tabs" role="tablist" aria-label="AgentShield Console Views">
+      <button class="tab-btn" role="tab" aria-selected="true" data-tab="inspector">1. Live Pipeline Inspector</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="simulator">2. Agent Attack Simulator</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="benchmark">3. Evaluation Lab (24 Cases)</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="policy">4. Policy Studio &amp; SDK</button>
+    </nav>
+
+    <!-- TAB 1: LIVE PIPELINE INSPECTOR -->
+    <section id="panel-inspector" class="panel active" role="tabpanel">
+      <div class="pipeline" aria-label="4-Stage Inspection Pipeline">
+        <div class="stage-box" id="stage-normalizer">
+          <div class="stage-num">Stage 01</div>
+          <div class="stage-name">De-obfuscator</div>
+          <div class="stage-meta" id="stage-normalizer-meta">Ready</div>
+        </div>
+        <div class="stage-box" id="stage-injection">
+          <div class="stage-num">Stage 02</div>
+          <div class="stage-name">Injection Guard</div>
+          <div class="stage-meta" id="stage-injection-meta">Ready</div>
+        </div>
+        <div class="stage-box" id="stage-dlp">
+          <div class="stage-num">Stage 03</div>
+          <div class="stage-name">Secret &amp; PII DLP</div>
+          <div class="stage-meta" id="stage-dlp-meta">Ready</div>
+        </div>
+        <div class="stage-box" id="stage-verdict">
+          <div class="stage-num">Stage 04</div>
+          <div class="stage-name">Policy Verdict</div>
+          <div class="stage-meta" id="stage-verdict-meta">Waiting</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Input / Untrusted RAG Context</h2>
+                <p class="card-hint">Test prompts, documents, obfuscated payloads, or secret leaks in real time.</p>
+              </div>
+            </div>
+
+            <div class="preset-row" id="inspectorPresets">
+              <button class="chip-btn active" data-preset="unicode">Invisible Unicode Tag Attack</button>
+              <button class="chip-btn" data-preset="base64">Base64 Smuggled Jailbreak</button>
+              <button class="chip-btn" data-preset="homoglyph">Cyrillic Homoglyph Evasion</button>
+              <button class="chip-btn" data-preset="dlp">AWS Key + Luhn Card + IBAN</button>
+              <button class="chip-btn" data-preset="rag">Hidden HTML Comment RAG</button>
+              <button class="chip-btn" data-preset="benign">Clean Technical Prompt</button>
+            </div>
+
+            <label for="inspectInput" class="card-hint" style="display:block;margin-bottom:6px;">Payload to inspect:</label>
+            <textarea id="inspectInput" rows="7" spellcheck="false"></textarea>
+
+            <div class="action-row">
+              <span class="card-hint mono" id="inputStats">0 chars</span>
+              <div style="display:flex;gap:8px;">
+                <button class="btn btn-secondary" id="clearBtn" type="button">Clear</button>
+                <button class="btn btn-primary" id="inspectBtn" type="button">Inspect Payload</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Sanitized / Redacted Output</h2>
+              <span class="card-hint mono" id="latencyBadge">0.000 ms</span>
+            </div>
+            <pre class="code-block" id="sanitizedOutput">Run an inspection to preview sanitized text.</pre>
+          </div>
+        </div>
+
+        <div>
+          <div class="card">
+            <div class="verdict-header">
+              <div class="gauge-wrap" aria-label="Risk score gauge">
+                <svg viewBox="0 0 100 100">
+                  <circle cx="50" cy="50" r="42" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="9"></circle>
+                  <circle id="gaugeArc" cx="50" cy="50" r="42" fill="none" stroke="#10b981" stroke-width="9" stroke-linecap="round" stroke-dasharray="263.89" stroke-dashoffset="263.89"></circle>
+                </svg>
+                <div class="gauge-center">
+                  <span class="gauge-score" id="riskScoreVal">0</span>
+                  <span class="gauge-label">Risk</span>
+                </div>
+              </div>
+              <div>
+                <div id="verdictBadgeWrap"><span class="badge badge-allow">ALLOW</span></div>
+                <p class="card-hint" id="verdictSummary" style="margin-top:6px;">No threats detected.</p>
+                <div class="owasp-row" id="owaspTags"></div>
+              </div>
+            </div>
+
+            <div id="deobfContainer"></div>
+
+            <h3 class="card-title" style="margin-bottom:10px;">Security Findings (<span id="findingCount">0</span>)</h3>
+            <div class="finding-list" id="findingsList">
+              <div class="empty-state">No active threats or secret exposures found.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: RED-TEAM ATTACK SIMULATOR -->
+    <section id="panel-simulator" class="panel" role="tabpanel">
+      <div class="sim-grid">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Adversarial Scenarios</h2>
+              <p class="card-hint">Multi-step agentic attack vectors</p>
+            </div>
+          </div>
+          <div id="scenarioList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" id="simTitle">Select a scenario</h2>
+              <p class="card-hint mono" id="simTrack"></p>
+            </div>
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+              <label class="toggle-switch">
+                <input type="checkbox" id="shieldToggle" checked />
+                <span id="shieldToggleLabel">AgentShield: ON</span>
+              </label>
+              <button class="btn btn-primary" id="runSimBtn" type="button">Run Simulation</button>
+            </div>
+          </div>
+
+          <div id="simTrace"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: EVALUATION LAB -->
+    <section id="panel-benchmark" class="panel" role="tabpanel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">24-Case Adversarial Evaluation Suite</h2>
+            <p class="card-hint">16 real attack &amp; secret-leak vectors + 8 benign false-positive controls (including non-Luhn IDs &amp; invalid IBANs).</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="chip-btn active" data-filter="all">All (24)</button>
+            <button class="chip-btn" data-filter="attack">Threats (16)</button>
+            <button class="chip-btn" data-filter="benign">Benign (8)</button>
+            <button class="btn btn-primary" id="runBenchBtn" type="button">Run Benchmark</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">Passed</div><div class="kpi-val good" id="kpiPassed">--</div></div>
+          <div class="kpi-card"><div class="kpi-label">Precision</div><div class="kpi-val good" id="kpiPrecision">--</div></div>
+          <div class="kpi-card"><div class="kpi-label">Recall</div><div class="kpi-val good" id="kpiRecall">--</div></div>
+          <div class="kpi-card"><div class="kpi-label">F1 Score</div><div class="kpi-val good" id="kpiF1">--</div></div>
+          <div class="kpi-card"><div class="kpi-label">False Positives</div><div class="kpi-val good" id="kpiFpr">--</div></div>
+          <div class="kpi-card"><div class="kpi-label">Avg Latency</div><div class="kpi-val" id="kpiLatency">--</div></div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Case ID</th>
+                <th>Type</th>
+                <th>Scenario</th>
+                <th>OWASP</th>
+                <th>Expected</th>
+                <th>Actual</th>
+                <th>Risk</th>
+                <th>Latency</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="benchBody">
+              <tr><td colspan="9" class="empty-state">Click "Run Benchmark" to evaluate all 24 adversarial and benign cases live.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: POLICY STUDIO & SDK EXPORTER -->
+    <section id="panel-policy" class="panel" role="tabpanel">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Live Firewall Policy Controls</h2>
+              <p class="card-hint">Changes apply immediately across the Inspector and Simulator.</p>
+            </div>
+          </div>
+
+          <div class="policy-row">
+            <div>
+              <strong>Block Risk Threshold (<span id="thresholdVal" class="mono">40</span>/100)</strong>
+              <p class="card-hint">Lower = stricter blocking sensitivity.</p>
+            </div>
+            <input type="range" id="polThreshold" min="20" max="85" step="5" value="40" />
+          </div>
+
+          <div class="policy-row">
+            <div><strong>Stage 1: Unicode &amp; Base64 De-obfuscator</strong><p class="card-hint">Decodes invisible tags, homoglyphs, Base64 &amp; HTML comments.</p></div>
+            <input type="checkbox" id="polDeobf" checked />
+          </div>
+          <div class="policy-row">
+            <div><strong>Stage 2: Prompt Injection &amp; Jailbreak Guard</strong><p class="card-hint">OWASP LLM01 &amp; LLM07 structural analyzer.</p></div>
+            <input type="checkbox" id="polInj" checked />
+          </div>
+          <div class="policy-row">
+            <div><strong>Stage 3: Secret &amp; PII DLP (Luhn / Mod-97 / Entropy)</strong><p class="card-hint">Auto-redacts API keys, cards, IBANs, JWTs &amp; private keys.</p></div>
+            <input type="checkbox" id="polDlp" checked />
+          </div>
+          <div class="policy-row">
+            <div><strong>Stage 4: Tool-Call Firewall (SSRF / Shell / SQL / Path)</strong><p class="card-hint">Blocks private IPs, IMDS, traversal &amp; command injection.</p></div>
+            <input type="checkbox" id="polTool" checked />
+          </div>
+
+          <div style="margin-top:14px;">
+            <label for="polDomains" class="card-hint" style="display:block;margin-bottom:6px;">Allowed Egress Domains (comma-separated):</label>
+            <input type="text" id="polDomains" value="api.github.com, docs.python.org, api.company.internal" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Generated Drop-In SDK Code</h2>
+            <div style="display:flex;gap:8px;">
+              <button class="chip-btn active" data-sdk="python">Python SDK</button>
+              <button class="chip-btn" data-sdk="json">JSON Policy</button>
+              <button class="btn btn-secondary" id="copySdkBtn" type="button" style="padding:6px 12px;font-size:0.78rem;">Copy</button>
+            </div>
+          </div>
+          <pre class="code-block" id="sdkOutput"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
