@@ -110,14 +110,29 @@ class AgentFirewall:
         return inspect_tool_invocation(tool_name, args, self.policy)
 
     def protect_tool(self, name: str | None = None) -> Callable[[F], F]:
-        """Decorator that enforces AgentShield policy before executing an agent tool."""
+        """Decorator enforcing AgentShield policy on sync and async agent tools."""
 
         def decorator(fn: F) -> F:
             tool_label = name or fn.__name__
             sig = inspect.signature(fn)
 
+            if inspect.iscoroutinefunction(fn):
+
+                @functools.wraps(fn)
+                async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                    bound = sig.bind_partial(*args, **kwargs)
+                    bound.apply_defaults()
+                    result = self.inspect_tool_call(tool_label, dict(bound.arguments))
+                    if result.action in {Action.BLOCK, Action.REQUIRE_APPROVAL}:
+                        raise SecurityPolicyViolation(result)
+                    if result.action == Action.REDACT:
+                        return await fn(**result.sanitized_args)
+                    return await fn(*args, **kwargs)
+
+                return async_wrapper  # type: ignore[return-value]
+
             @functools.wraps(fn)
-            def wrapper(*args: Any, **kwargs: Any) -> Any:
+            def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
                 bound = sig.bind_partial(*args, **kwargs)
                 bound.apply_defaults()
                 result = self.inspect_tool_call(tool_label, dict(bound.arguments))
@@ -127,6 +142,6 @@ class AgentFirewall:
                     return fn(**result.sanitized_args)
                 return fn(*args, **kwargs)
 
-            return wrapper  # type: ignore[return-value]
+            return sync_wrapper  # type: ignore[return-value]
 
         return decorator

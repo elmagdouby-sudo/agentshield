@@ -1,15 +1,73 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "agentshield"
+name = "agentshield-zero"
 version = "1.0.0"
-description = "Zero-dependency, sub-millisecond security firewall for AI agents."
+description = "Zero-dependency, sub-millisecond security firewall for AI agents, OpenAI Agents SDK, and MCP servers."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
-keywords = ["ai-security", "prompt-injection", "llm-firewall", "owasp", "agentic-ai", "dlp"]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "AgentShield Maintainers" },
+]
+keywords = [
+    "ai-security",
+    "mcp-security",
+    "prompt-injection",
+    "llm-firewall",
+    "openai-agents",
+    "owasp-llm",
+    "agentic-ai",
+    "dlp",
+    "ssrf",
+    "sarif",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/elmagdouby-sudo/agentshield"
+Documentation = "https://github.com/elmagdouby-sudo/agentshield#readme"
+Repository = "https://github.com/elmagdouby-sudo/agentshield"
+Issues = "https://github.com/elmagdouby-sudo/agentshield/issues"
+Changelog = "https://github.com/elmagdouby-sudo/agentshield/blob/main/CHANGELOG.md"
+"Live Console" = "https://elmagdouby-sudo.github.io/agentshield/"
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.6.0",
+    "build>=1.2.0",
+    "twine>=5.0.0",
+]
 
 [project.scripts]
 agentshield = "agentshield.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["agentshield*"]
+
+[tool.setuptools.package-data]
+agentshield = ["py.typed"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]

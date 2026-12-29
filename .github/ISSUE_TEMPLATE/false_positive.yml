@@ -1,0 +1,25 @@
+name: False Positive Report
+description: Report legitimate text, URL, or tool call that AgentShield mistakenly flagged.
+labels: ["false-positive"]
+body:
+  - type: textarea
+    id: sample
+    attributes:
+      label: Benign Input / Tool Call
+      description: Provide the sanitized benign input or tool arguments (remove real secrets first).
+    validations:
+      required: true
+  - type: input
+    id: rule_id
+    attributes:
+      label: Triggered Rule ID(s)
+      placeholder: "e.g., DLP-011, INJ-005, TOOL-003"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Action
+      placeholder: "Expected ALLOW instead of BLOCK/REDACT."
+    validations:
+      required: true

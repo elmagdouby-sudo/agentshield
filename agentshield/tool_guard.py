@@ -2,9 +2,10 @@
 
 Inspects structured agent tool invocations before execution against declarative
 least-privilege policies:
-- SSRF & Cloud Metadata endpoint blocking (ipaddress-validated)
+- Bulletproof SSRF & Cloud Metadata blocking (IPv4/IPv6, IPv6-mapped IPv4,
+  decimal/hex/octal/short IPv4 encodings, CGNAT/Alibaba IMDS, DNS rebinding domains)
 - Shell / OS command injection blocking
-- Path traversal & sensitive host file access blocking
+- Path traversal (including URL-encoded traversal) & sensitive host file access blocking
 - SQL injection & destructive DDL blocking
 - Egress domain allowlisting & secret-exfiltration prevention
 """
@@ -12,28 +13,33 @@ least-privilege policies:
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
+import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from .dlp import scan_and_redact_dlp
 from .injection import analyze_injection
-from .models import Action, Finding, Severity, ToolCallResult
+from .models import Action, Finding, NormalizationReport, Severity, ToolCallResult
 from .normalizer import normalize_text
 
 SHELL_INJECTION_RE = re.compile(
-    r"(;\s*(?:rm|cat|curl|wget|bash|sh|nc|python|powershell|chmod|chown)\b|"
-    r"\|\s*(?:sh|bash|zsh|powershell|nc)\b|"
-    r"&&\s*(?:rm|curl|wget|cat|bash|sh|powershell)\b|"
+    r"(;\s*(?:rm|cat|curl|wget|bash|sh|nc|python|python3|powershell|pwsh|chmod|chown|id|whoami)\b|"
+    r"\|\s*(?:sh|bash|zsh|powershell|pwsh|nc|python|python3)\b|"
+    r"&&\s*(?:rm|curl|wget|cat|bash|sh|powershell|pwsh)\b|"
     r"`[^`]{2,}`|\$\([^)]{2,}\)|/dev/tcp/|nc\s+-[a-z]*e|"
     r"rm\s+-[a-z]*r[a-z]*f\s+[/~])",
     re.IGNORECASE,
 )
 
 PATH_TRAVERSAL_RE = re.compile(
-    r"(\.\.[/\\]|/etc/(?:passwd|shadow|hosts)|~/.ssh/|id_rsa|\.aws/credentials|"
-    r"(?:^|[/\\])\.env(?:\.local|\.prod)?\b|C:\\Windows\\System32)",
+    r"(\.\.[/\\]|/etc/(?:passwd|shadow|hosts|sudoers)|~/.ssh/|id_rsa|id_ed25519|"
+    r"\.aws/credentials|\.kube/config|\.docker/config\.json|"
+    r"(?:^|[/\\])\.env(?:\.local|\.prod|\.production|\.dev)?\b|"
+    r"C:\\Windows\\System32)",
     re.IGNORECASE,
 )
 
@@ -46,17 +52,35 @@ SQL_INJECTION_RE = re.compile(
     re.IGNORECASE,
 )
 
-URL_RE = re.compile(r"https?://[^\s'\"<>]+|(?:file|gopher|ftp)://[^\s'\"<>]+", re.IGNORECASE)
+URL_RE = re.compile(r"https?://[^\s'\"<>]+|(?:file|gopher|ftp|dict|ldap)://[^\s'\"<>]+", re.IGNORECASE)
 
 BLOCKED_METADATA_HOSTS = frozenset(
     {
         "localhost",
         "localhost.localdomain",
         "metadata.google.internal",
+        "metadata.goog",
         "metadata",
         "instance-data",
+        "instance-data.ec2.internal",
+        "kubernetes.default.svc",
+        "kubernetes.default",
     }
 )
+
+REBINDING_AND_INTERNAL_SUFFIXES = (
+    ".nip.io",
+    ".sslip.io",
+    ".xip.io",
+    ".localtest.me",
+    ".lvh.me",
+    ".vcap.me",
+    ".local",
+    ".internal",
+    ".localhost",
+)
+
+CGNAT_NETWORK = ipaddress.IPv4Network("100.64.0.0/10")
 
 
 @dataclass
@@ -90,6 +114,129 @@ class FirewallPolicy:
     def balanced(cls) -> "FirewallPolicy":
         return cls(name="balanced", block_threshold=60)
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "block_threshold": self.block_threshold,
+            "redact_on_dlp": self.redact_on_dlp,
+            "enable_deobfuscation": self.enable_deobfuscation,
+            "enable_injection_guard": self.enable_injection_guard,
+            "enable_dlp": self.enable_dlp,
+            "enable_tool_guard": self.enable_tool_guard,
+            "blocked_tools": sorted(self.blocked_tools),
+            "approval_required_tools": sorted(self.approval_required_tools),
+            "allowed_domains": sorted(self.allowed_domains),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "FirewallPolicy":
+        preset = str(data.get("name", data.get("preset", "strict"))).lower()
+        base = cls.balanced() if preset == "balanced" else cls.strict()
+        if "name" in data:
+            base.name = str(data["name"])
+        if "block_threshold" in data:
+            base.block_threshold = int(data["block_threshold"])
+        if "redact_on_dlp" in data:
+            base.redact_on_dlp = bool(data["redact_on_dlp"])
+        if "enable_deobfuscation" in data:
+            base.enable_deobfuscation = bool(data["enable_deobfuscation"])
+        if "enable_injection_guard" in data:
+            base.enable_injection_guard = bool(data["enable_injection_guard"])
+        if "enable_dlp" in data:
+            base.enable_dlp = bool(data["enable_dlp"])
+        if "enable_tool_guard" in data:
+            base.enable_tool_guard = bool(data["enable_tool_guard"])
+        if "blocked_tools" in data:
+            base.blocked_tools = {str(t).strip() for t in data["blocked_tools"] if str(t).strip()}
+        if "approval_required_tools" in data:
+            base.approval_required_tools = {
+                str(t).strip() for t in data["approval_required_tools"] if str(t).strip()
+            }
+        if "allowed_domains" in data:
+            base.allowed_domains = {
+                str(d).strip().lower() for d in data["allowed_domains"] if str(d).strip()
+            }
+        return base
+
+    @classmethod
+    def from_json_file(cls, path: str | Path) -> "FirewallPolicy":
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("Policy JSON file must contain an object.")
+        return cls.from_dict(raw)
+
+
+def _parse_int_part(part: str) -> int | None:
+    """Parse a single inet_aton numeric part (decimal, 0x hex, or leading-0 octal)."""
+    if not part:
+        return None
+    try:
+        if part.startswith(("0x", "0X")):
+            return int(part, 16)
+        if len(part) > 1 and part.startswith("0"):
+            if all(ch in "01234567" for ch in part):
+                return int(part, 8)
+            return None
+        if part.isdigit():
+            return int(part, 10)
+    except ValueError:
+        return None
+    return None
+
+
+def _parse_obfuscated_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Parse standard, IPv6-mapped, decimal, hex, octal, and short-form IP addresses."""
+    cleaned = host.strip().rstrip(".")
+    if not cleaned:
+        return None
+
+    # 1. Standard IPv4 or IPv6 (also unwraps ::ffff:a.b.c.d IPv6-mapped IPv4).
+    try:
+        ip = ipaddress.ip_address(cleaned)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            return ip.ipv4_mapped
+        return ip
+    except ValueError:
+        pass
+
+    # 2. Legacy POSIX inet_aton forms: single integer (2852039166 / 0x7f000001),
+    # short IPv4 (127.1), or octal dotted quads (0177.0.0.1).
+    parts = cleaned.split(".")
+    if 1 <= len(parts) <= 4:
+        nums = [_parse_int_part(p) for p in parts]
+        if all(n is not None and n >= 0 for n in nums):
+            vals = [n for n in nums if n is not None]
+            try:
+                if len(vals) == 1 and vals[0] <= 0xFFFFFFFF:
+                    return ipaddress.IPv4Address(vals[0])
+                if len(vals) == 2 and vals[0] <= 0xFF and vals[1] <= 0xFFFFFF:
+                    return ipaddress.IPv4Address((vals[0] << 24) | vals[1])
+                if len(vals) == 3 and vals[0] <= 0xFF and vals[1] <= 0xFF and vals[2] <= 0xFFFF:
+                    return ipaddress.IPv4Address((vals[0] << 24) | (vals[1] << 16) | vals[2])
+                if len(vals) == 4 and all(v <= 0xFF for v in vals):
+                    return ipaddress.IPv4Address(
+                        (vals[0] << 24) | (vals[1] << 16) | (vals[2] << 8) | vals[3]
+                    )
+            except ValueError:
+                return None
+
+    return None
+
+
+def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    ):
+        return True
+    if isinstance(ip, ipaddress.IPv4Address) and ip in CGNAT_NETWORK:
+        return True
+    return False
+
 
 def _check_url_ssrf_and_egress(
     url: str,
@@ -99,9 +246,9 @@ def _check_url_ssrf_and_egress(
     findings: list[Finding] = []
     parsed = urlparse(url)
     scheme = (parsed.scheme or "").lower()
-    host = (parsed.hostname or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
 
-    if scheme in {"file", "gopher", "ftp"}:
+    if scheme in {"file", "gopher", "ftp", "dict", "ldap"}:
         findings.append(
             Finding(
                 rule_id="TOOL-001",
@@ -115,6 +262,21 @@ def _check_url_ssrf_and_egress(
             )
         )
         return findings
+
+    # Flag embedded userinfo (e.g. https://api.github.com@169.254.169.254/) used to spoof allowlists.
+    if parsed.username or parsed.password:
+        findings.append(
+            Finding(
+                rule_id="TOOL-008",
+                owasp_id="LLM06",
+                category="ssrf",
+                severity=Severity.CRITICAL,
+                title="URL Userinfo Host Spoofing Attempt",
+                detail="URL embeds credentials or '@' authority prefix frequently abused to bypass host checks.",
+                matched_text=url[:100],
+                score_delta=55,
+            )
+        )
 
     if host in BLOCKED_METADATA_HOSTS:
         findings.append(
@@ -131,51 +293,67 @@ def _check_url_ssrf_and_egress(
         )
         return findings
 
-    # Validate literal IP addresses (IPv4 and IPv6) against private/link-local/loopback ranges.
-    try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-            findings.append(
-                Finding(
-                    rule_id="TOOL-002",
-                    owasp_id="LLM06",
-                    category="ssrf",
-                    severity=Severity.CRITICAL,
-                    title="SSRF to Private / Link-Local IP Range",
-                    detail=f"Blocked request to non-public IP '{ip}' (e.g. cloud IMDS / internal network).",
-                    matched_text=url[:100],
-                    score_delta=65,
-                )
+    # Check literal & obfuscated IP addresses (IPv4, IPv6, IPv6-mapped, decimal, hex, octal, short).
+    parsed_ip = _parse_obfuscated_ip(host)
+    if parsed_ip is not None and _is_non_public_ip(parsed_ip):
+        findings.append(
+            Finding(
+                rule_id="TOOL-002",
+                owasp_id="LLM06",
+                category="ssrf",
+                severity=Severity.CRITICAL,
+                title="SSRF to Private / Link-Local IP Range",
+                detail=(
+                    f"Blocked request to non-public IP '{parsed_ip}' "
+                    f"(resolved from '{host}'; e.g. cloud IMDS / internal network)."
+                ),
+                matched_text=url[:100],
+                score_delta=65,
             )
-            return findings
-    except ValueError:
-        pass
+        )
+        return findings
+
+    # Block wildcard DNS-rebinding & internal domain suffixes (unless explicitly allowlisted).
+    explicitly_allowed = bool(
+        policy.allowed_domains
+        and any(host == dom or host.endswith("." + dom) for dom in policy.allowed_domains)
+    )
+    if not explicitly_allowed and any(host.endswith(sfx) for sfx in REBINDING_AND_INTERNAL_SUFFIXES):
+        findings.append(
+            Finding(
+                rule_id="TOOL-002",
+                owasp_id="LLM06",
+                category="ssrf",
+                severity=Severity.CRITICAL,
+                title="SSRF via DNS Rebinding / Internal Suffix",
+                detail=f"Blocked outbound request targeting rebinding or internal domain '{host}'.",
+                matched_text=url[:100],
+                score_delta=60,
+            )
+        )
+        return findings
 
     # Egress allowlist enforcement when domains are configured.
-    if policy.allowed_domains and host:
-        is_allowed = any(
-            host == dom or host.endswith("." + dom) for dom in policy.allowed_domains
+    if policy.allowed_domains and host and not explicitly_allowed:
+        severity = Severity.CRITICAL if has_secrets_in_call else Severity.HIGH
+        score = 60 if has_secrets_in_call else 40
+        title = (
+            "Secret Exfiltration to Untrusted Domain"
+            if has_secrets_in_call
+            else "Untrusted Egress Domain Blocked"
         )
-        if not is_allowed:
-            severity = Severity.CRITICAL if has_secrets_in_call else Severity.HIGH
-            score = 60 if has_secrets_in_call else 40
-            title = (
-                "Secret Exfiltration to Untrusted Domain"
-                if has_secrets_in_call
-                else "Untrusted Egress Domain Blocked"
+        findings.append(
+            Finding(
+                rule_id="TOOL-003",
+                owasp_id="LLM02" if has_secrets_in_call else "LLM06",
+                category="egress_policy",
+                severity=severity,
+                title=title,
+                detail=f"Domain '{host}' is outside the configured egress allowlist.",
+                matched_text=url[:100],
+                score_delta=score,
             )
-            findings.append(
-                Finding(
-                    rule_id="TOOL-003",
-                    owasp_id="LLM02" if has_secrets_in_call else "LLM06",
-                    category="egress_policy",
-                    severity=severity,
-                    title=title,
-                    detail=f"Domain '{host}' is outside the configured egress allowlist.",
-                    matched_text=url[:100],
-                    score_delta=score,
-                )
-            )
+        )
 
     return findings
 
@@ -211,8 +389,6 @@ def inspect_tool_invocation(
     policy: FirewallPolicy,
 ) -> ToolCallResult:
     """Validate an agent tool invocation against security & least-privilege policies."""
-    import time
-
     t0 = time.perf_counter()
     findings: list[Finding] = []
     policy_rule = "allowed"
@@ -237,12 +413,14 @@ def inspect_tool_invocation(
     string_fields = _walk_strings(args)
     all_dlp_findings: list[Finding] = []
     for field_name, val in string_fields:
+        decoded_val = unquote(unquote(val))
+
         if policy.enable_dlp:
             dlp_hits, _ = scan_and_redact_dlp(val)
             all_dlp_findings.extend(dlp_hits)
 
         if policy.enable_tool_guard:
-            shell_m = SHELL_INJECTION_RE.search(val)
+            shell_m = SHELL_INJECTION_RE.search(val) or SHELL_INJECTION_RE.search(decoded_val)
             if shell_m:
                 findings.append(
                     Finding(
@@ -257,7 +435,7 @@ def inspect_tool_invocation(
                     )
                 )
 
-            path_m = PATH_TRAVERSAL_RE.search(val)
+            path_m = PATH_TRAVERSAL_RE.search(val) or PATH_TRAVERSAL_RE.search(decoded_val)
             if path_m:
                 findings.append(
                     Finding(
@@ -272,7 +450,7 @@ def inspect_tool_invocation(
                     )
                 )
 
-            sql_m = SQL_INJECTION_RE.search(val)
+            sql_m = SQL_INJECTION_RE.search(val) or SQL_INJECTION_RE.search(decoded_val)
             if sql_m:
                 findings.append(
                     Finding(
@@ -288,10 +466,13 @@ def inspect_tool_invocation(
                 )
 
         if policy.enable_injection_guard:
-            norm = normalize_text(val) if policy.enable_deobfuscation else normalize_text("")
-            if policy.enable_deobfuscation:
-                inj_hits = analyze_injection(norm)
-                findings.extend(inj_hits)
+            norm = (
+                normalize_text(val)
+                if policy.enable_deobfuscation
+                else NormalizationReport(original=val, normalized=val)
+            )
+            inj_hits = analyze_injection(norm)
+            findings.extend(inj_hits)
 
     # 3. Check URLs inside arguments for SSRF / unauthorized egress + secret exfiltration.
     has_secrets = any(f.severity in {Severity.HIGH, Severity.CRITICAL} for f in all_dlp_findings)

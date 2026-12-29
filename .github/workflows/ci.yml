@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }} / Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        exclude:
+          - os: macos-latest
+            python-version: "3.10"
+          - os: macos-latest
+            python-version: "3.11"
+          - os: windows-latest
+            python-version: "3.11"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run unit & integration test suite
+        run: python -W default -m unittest discover -s tests -v
+
+      - name: Run 40-case adversarial benchmark
+        run: python -m agentshield benchmark
+
+      - name: Verify examples execute cleanly
+        run: |
+          python examples/demo_protected_agent.py
+          python examples/openai_agents_guardrail.py
+          python examples/mcp_firewall_demo.py
+
+  lint-and-build:
+    name: Lint, Package Build & Self-Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dev tools
+        run: python -m pip install --upgrade pip ruff build twine
+
+      - name: Lint with Ruff
+        run: ruff check agentshield tests examples
+
+      - name: Build sdist & wheel
+        run: python -m build
+
+      - name: Check package metadata with Twine
+        run: twine check dist/*
+
+      - name: Install built wheel and verify CLI
+        run: |
+          pip install dist/*.whl
+          agentshield --version
+          agentshield benchmark
+
+      - name: Dogfood AgentShield GitHub Action (SARIF)
+        uses: ./
+        with:
+          path: "README.md"
+          sarif-file: "self-scan.sarif"
+          fail-on-findings: "false"

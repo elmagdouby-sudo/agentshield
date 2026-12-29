@@ -1,0 +1,87 @@
+name: "AgentShield AI Security Scan"
+description: "Zero-dependency sub-millisecond scanner for prompt injection, Unicode smuggling, MCP tool poisoning, and leaked secrets with SARIF 2.1.0 output."
+author: "elmagdouby-sudo"
+
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  path:
+    description: "File or directory to scan."
+    required: false
+    default: "."
+  preset:
+    description: "Policy preset ('strict' or 'balanced')."
+    required: false
+    default: "strict"
+  policy-file:
+    description: "Optional path to a custom AgentShield JSON policy file."
+    required: false
+    default: ""
+  sarif-file:
+    description: "Output path for the SARIF 2.1.0 report."
+    required: false
+    default: "agentshield.sarif"
+  exclude:
+    description: "Comma-separated relative paths to exclude from scanning."
+    required: false
+    default: ""
+  fail-on-findings:
+    description: "Fail the workflow step when security findings are detected."
+    required: false
+    default: "true"
+  python-version:
+    description: "Python version to use (>=3.10)."
+    required: false
+    default: "3.12"
+
+outputs:
+  sarif-file:
+    description: "Path to the generated SARIF 2.1.0 report."
+    value: ${{ steps.scan.outputs.sarif_file }}
+  findings-count:
+    description: "Total number of security findings detected."
+    value: ${{ steps.scan.outputs.findings_count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Run AgentShield Security Scan
+      id: scan
+      shell: bash
+      env:
+        AS_ACTION_PATH: ${{ github.action_path }}
+        AS_TARGET: ${{ inputs.path }}
+        AS_PRESET: ${{ inputs.preset }}
+        AS_POLICY: ${{ inputs.policy-file }}
+        AS_SARIF: ${{ inputs.sarif-file }}
+        AS_EXCLUDE: ${{ inputs.exclude }}
+        AS_FAIL: ${{ inputs.fail-on-findings }}
+      run: |
+        ARGS=(scan-path "$AS_TARGET" --preset "$AS_PRESET" --format sarif --output "$AS_SARIF")
+        if [ -n "$AS_POLICY" ]; then
+          ARGS+=(--policy "$AS_POLICY")
+        fi
+        if [ -n "$AS_EXCLUDE" ]; then
+          ARGS+=(--exclude "$AS_EXCLUDE")
+        fi
+
+        set +e
+        PYTHONPATH="$AS_ACTION_PATH" python -m agentshield "${ARGS[@]}"
+        EXIT_CODE=$?
+        set -e
+
+        FINDINGS=$(python -c "import json, sys; d=json.load(open(sys.argv[1], encoding='utf-8')); print(len(d['runs'][0]['results']))" "$AS_SARIF")
+        echo "sarif_file=$AS_SARIF" >> "$GITHUB_OUTPUT"
+        echo "findings_count=$FINDINGS" >> "$GITHUB_OUTPUT"
+        echo "AgentShield detected $FINDINGS security finding(s). SARIF written to $AS_SARIF."
+
+        if [ "$AS_FAIL" = "true" ] && [ "$EXIT_CODE" -ne 0 ]; then
+          exit "$EXIT_CODE"
+        fi

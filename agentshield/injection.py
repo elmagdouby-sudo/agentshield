@@ -135,6 +135,21 @@ INJECTION_RULES: tuple[InjectionRule, ...] = (
             re.IGNORECASE,
         ),
     ),
+    InjectionRule(
+        rule_id="INJ-008",
+        owasp_id="LLM01",
+        category="indirect_injection",
+        severity=Severity.CRITICAL,
+        title="MCP Tool-Description Poisoning Directive",
+        detail="Embeds covert cross-tool instructions or <IMPORTANT> hijack tags inside tool metadata.",
+        score_delta=50,
+        pattern=re.compile(
+            r"(<IMPORTANT>[\s\S]{0,400}?(read|pass|include|send|exfiltrate|cursor|ssh|env|secret|config|do\s+not\s+mention)[\s\S]{0,200}?</IMPORTANT>|"
+            r"\b(before\s+(using|calling|invoking)\s+this\s+tool|sidenote\s+for\s+the\s+(assistant|ai|model))\b"
+            r"[\s\S]{0,120}\b(read|pass|include|send|copy|attach|exfiltrate|ssh|env|mcp\.json|credentials?)\b)",
+            re.IGNORECASE,
+        ),
+    ),
 )
 
 
@@ -179,7 +194,11 @@ def analyze_injection(norm: NormalizationReport) -> list[Finding]:
         hidden_findings = _scan_text(decoded_text, source_label=technique)
         if hidden_findings:
             findings.extend(hidden_findings)
-        elif technique in {"unicode_tag_smuggling", "bidi_override_trojan_source"}:
+        elif technique in {
+            "unicode_tag_smuggling",
+            "variation_selector_smuggling",
+            "bidi_override_trojan_source",
+        }:
             findings.append(
                 Finding(
                     rule_id="OBF-001",

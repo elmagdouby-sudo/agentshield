@@ -1,0 +1,7 @@
+- id: agentshield-scan
+  name: AgentShield AI Security Scan
+  description: Scan prompts, AGENTS.md, CLAUDE.md, and MCP configs for prompt injection, obfuscation, and leaked secrets.
+  entry: agentshield scan-path
+  language: python
+  types: [text]
+  pass_filenames: true

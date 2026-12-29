@@ -1,0 +1,27 @@
+name: New Attack Vector / Bypass
+description: Suggest a new prompt injection, MCP poisoning, SSRF, or DLP evasion technique to detect.
+labels: ["security", "enhancement"]
+body:
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Affected Stage
+      options:
+        - "Stage 1: De-obfuscation (Unicode / Encoding / Homoglyphs)"
+        - "Stage 2: Prompt Injection / MCP Tool Poisoning"
+        - "Stage 3: Secret & PII DLP"
+        - "Stage 4: Tool-Call Firewall (SSRF / Shell / SQL / Path)"
+    validations:
+      required: true
+  - type: textarea
+    id: payload
+    attributes:
+      label: Attack Vector / Evasion Sample
+      description: Provide a safe proof-of-concept sample demonstrating the bypass.
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References (OWASP / Advisory / Paper)
+      placeholder: "Optional link to writeup, CVE, or OWASP category."

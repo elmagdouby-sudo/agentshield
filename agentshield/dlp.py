@@ -85,11 +85,18 @@ SECRET_PATTERNS: tuple[SecretPattern, ...] = (
         pattern=re.compile(r"\b((?:AKIA|ASIA)[0-9A-Z]{16})\b"),
     ),
     SecretPattern(
+        rule_id="DLP-012",
+        label="ANTHROPIC_API_KEY",
+        severity=Severity.CRITICAL,
+        score_delta=45,
+        pattern=re.compile(r"\b(sk-ant-(?:api\d{2}-)?[A-Za-z0-9_-]{20,})\b"),
+    ),
+    SecretPattern(
         rule_id="DLP-003",
         label="OPENAI_API_KEY",
         severity=Severity.CRITICAL,
         score_delta=45,
-        pattern=re.compile(r"\b(sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,})\b"),
+        pattern=re.compile(r"\b(sk-(?:proj-|live-|test-|svcacct-)?[A-Za-z0-9_-]{20,})\b"),
     ),
     SecretPattern(
         rule_id="DLP-004",
@@ -97,6 +104,44 @@ SECRET_PATTERNS: tuple[SecretPattern, ...] = (
         severity=Severity.CRITICAL,
         score_delta=45,
         pattern=re.compile(r"\b((?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{30,})\b"),
+    ),
+    SecretPattern(
+        rule_id="DLP-013",
+        label="SLACK_TOKEN",
+        severity=Severity.CRITICAL,
+        score_delta=45,
+        pattern=re.compile(r"\b(xox[baprs]-[0-9]{10,13}-[0-9A-Za-z-]{16,})\b"),
+    ),
+    SecretPattern(
+        rule_id="DLP-014",
+        label="STRIPE_KEY",
+        severity=Severity.CRITICAL,
+        score_delta=45,
+        pattern=re.compile(r"\b((?:sk|rk)_live_[0-9A-Za-z]{24,})\b"),
+    ),
+    SecretPattern(
+        rule_id="DLP-015",
+        label="HUGGINGFACE_TOKEN",
+        severity=Severity.HIGH,
+        score_delta=40,
+        pattern=re.compile(r"\b(hf_[A-Za-z0-9]{24,})\b"),
+    ),
+    SecretPattern(
+        rule_id="DLP-016",
+        label="REGISTRY_TOKEN",
+        severity=Severity.CRITICAL,
+        score_delta=45,
+        pattern=re.compile(r"\b((?:pypi-[A-Za-z0-9_-]{40,}|npm_[A-Za-z0-9]{30,}))\b"),
+    ),
+    SecretPattern(
+        rule_id="DLP-017",
+        label="DATABASE_URI_CREDENTIALS",
+        severity=Severity.CRITICAL,
+        score_delta=45,
+        pattern=re.compile(
+            r"\b((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqps?)://"
+            r"[^:\s/'\"]*:[^@\s/'\"]{6,}@[^\s'\"<>]+)"
+        ),
     ),
     SecretPattern(
         rule_id="DLP-005",
