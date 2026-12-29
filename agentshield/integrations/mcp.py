@@ -14,6 +14,7 @@ against:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import sys
@@ -327,17 +328,13 @@ class MCPStdioProxy:
                 proc.stdin.write(json.dumps(forwarded, ensure_ascii=False) + "\n")
                 proc.stdin.flush()
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 proc.stdin.close()
-            except Exception:
-                pass
             t_out.join(timeout=5.0)
             t_err.join(timeout=2.0)
             for stream in (proc.stdout, proc.stderr):
-                try:
+                with contextlib.suppress(Exception):
                     stream.close()
-                except Exception:
-                    pass
             if proc.poll() is None:
                 proc.terminate()
                 try:

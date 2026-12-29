@@ -107,11 +107,11 @@ class FirewallPolicy:
     )
 
     @classmethod
-    def strict(cls) -> "FirewallPolicy":
+    def strict(cls) -> FirewallPolicy:
         return cls(name="strict", block_threshold=40)
 
     @classmethod
-    def balanced(cls) -> "FirewallPolicy":
+    def balanced(cls) -> FirewallPolicy:
         return cls(name="balanced", block_threshold=60)
 
     def to_dict(self) -> dict[str, Any]:
@@ -129,7 +129,7 @@ class FirewallPolicy:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "FirewallPolicy":
+    def from_dict(cls, data: dict[str, Any]) -> FirewallPolicy:
         preset = str(data.get("name", data.get("preset", "strict"))).lower()
         base = cls.balanced() if preset == "balanced" else cls.strict()
         if "name" in data:
@@ -159,7 +159,7 @@ class FirewallPolicy:
         return base
 
     @classmethod
-    def from_json_file(cls, path: str | Path) -> "FirewallPolicy":
+    def from_json_file(cls, path: str | Path) -> FirewallPolicy:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError("Policy JSON file must contain an object.")
@@ -233,9 +233,7 @@ def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
         or ip.is_unspecified
     ):
         return True
-    if isinstance(ip, ipaddress.IPv4Address) and ip in CGNAT_NETWORK:
-        return True
-    return False
+    return bool(isinstance(ip, ipaddress.IPv4Address) and ip in CGNAT_NETWORK)
 
 
 def _check_url_ssrf_and_egress(
