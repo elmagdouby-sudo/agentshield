@@ -249,6 +249,15 @@ web/                     # Standalone browser Cyber-Ops Console (deployed via Gi
 - Found a **false positive** or a **new evasion / bypass**? Please open an issue using our templates in [Issues](https://github.com/elmagdouby-sudo/agentshield/issues) or read [CONTRIBUTING.md](CONTRIBUTING.md).
 - To privately report a security bypass or vulnerability, see [SECURITY.md](SECURITY.md).
 
+## Origins, Tools & Attribution (GenHacks Disclosure)
+
+AgentShield originally began as a submission to **GenHacks** under the **AI, Agentic Systems, Cybersecurity, and Dev Tools** track.
+
+- **Hackathon Judging Snapshot:** The exact untouched snapshot submitted prior to the December 26, 2026 GenHacks deadline is preserved at tag [`genhacks-submission`](https://github.com/elmagdouby-sudo/agentshield/tree/genhacks-submission) (commit `84f0ccc`, Dec 24, 2026). Subsequent commits (`v1.0.0`+) represent post-hackathon open-source maintenance, integrations, and PyPI packaging. The live interactive web console (`web/`) remains unchanged from the submission snapshot.
+- **Languages & Runtime:** Python 3.10+ (standard library only), Vanilla HTML5, CSS3, ES Modules JavaScript.
+- **Standards Referenced:** OWASP Top 10 for LLM Applications, ISO 13616 (IBAN Mod-97), Luhn Mod-10 checksum, Unicode Technical Standard #39 (Confusables, Tag Block & Variation Selectors), SARIF 2.1.0, and Model Context Protocol (MCP) JSON-RPC 2.0.
+- **AI Tools Used:** Assisted with code authoring, adversarial test-case design, and documentation drafting using Google Gemini / Antigravity AI coding assistant. All architecture decisions, automated tests, benchmarks, and live demos were verified locally and in CI.
+
 ## License
 
 MIT License — see [LICENSE](LICENSE).
