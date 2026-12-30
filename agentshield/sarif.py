@@ -34,7 +34,7 @@ def _severity_to_security_score(severity: Severity) -> str:
 def to_sarif(
     scan_results: list[FileScanResult],
     *,
-    tool_version: str = "1.0.0",
+    tool_version: str = "1.1.0",
     info_uri: str = "https://github.com/elmagdouby-sudo/agentshield",
 ) -> dict[str, Any]:
     """Convert FileScanResult list into a GitHub-compatible SARIF 2.1.0 payload."""

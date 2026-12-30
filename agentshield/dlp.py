@@ -1,7 +1,8 @@
 """Stage 3: Secret & PII Data Loss Prevention (OWASP LLM02).
 
-Uses mathematical verification (Luhn checksum for payment cards, ISO 13616 Mod-97
-for IBANs, Shannon entropy for generic credentials) to achieve near-zero false positives.
+Uses mathematical & structural verification (Luhn checksum + IIN issuer network
+prefixes for payment cards, ISO 13616 per-country lengths + Mod-97 for IBANs,
+Shannon entropy for generic credentials) to minimize false positives.
 """
 
 from __future__ import annotations
@@ -11,6 +12,22 @@ import re
 from dataclasses import dataclass
 
 from .models import Finding, Severity
+
+# Official ISO 13616 per-country IBAN lengths.
+IBAN_COUNTRY_LENGTHS: dict[str, int] = {
+    "AD": 24, "AE": 23, "AL": 28, "AT": 20, "AZ": 28, "BA": 20, "BE": 16,
+    "BG": 22, "BH": 22, "BR": 29, "BY": 28, "CH": 21, "CR": 22, "CY": 28,
+    "CZ": 24, "DE": 22, "DK": 18, "DO": 28, "EE": 20, "EG": 29, "ES": 24,
+    "FI": 18, "FO": 18, "FR": 27, "GB": 22, "GE": 22, "GI": 23, "GL": 18,
+    "GR": 27, "GT": 28, "HR": 21, "HU": 28, "IE": 22, "IL": 23, "IQ": 23,
+    "IS": 26, "IT": 27, "JO": 30, "KW": 30, "KZ": 20, "LB": 28, "LC": 32,
+    "LI": 21, "LT": 20, "LU": 20, "LV": 21, "LY": 25, "MC": 27, "MD": 24,
+    "ME": 22, "MK": 19, "MR": 27, "MT": 31, "MU": 30, "NL": 18, "NO": 15,
+    "OM": 23, "PK": 24, "PL": 28, "PS": 29, "PT": 25, "QA": 29, "RO": 24,
+    "RS": 22, "RU": 33, "SA": 24, "SC": 31, "SD": 18, "SE": 24, "SI": 19,
+    "SK": 24, "SM": 27, "SO": 23, "ST": 25, "SV": 28, "TL": 23, "TN": 24,
+    "TR": 26, "UA": 29, "VA": 22, "VG": 24, "XK": 20, "YE": 30,
+}
 
 
 def luhn_is_valid(number: str) -> bool:
@@ -32,12 +49,54 @@ def luhn_is_valid(number: str) -> bool:
     return checksum % 10 == 0
 
 
+def card_iin_is_valid(number: str) -> bool:
+    """Verify major payment card Issuer Identification Number (IIN) prefix & length.
+
+    Filters out random 13-19 digit order/tracking IDs that coincidentally pass
+    the 1-in-10 Luhn checksum.
+    """
+    digits = "".join(ch for ch in number if ch.isdigit())
+    n = len(digits)
+    if n < 13 or n > 19:
+        return False
+    # Visa: 4xxx (13, 16, or 19 digits)
+    if digits.startswith("4") and n in {13, 16, 19}:
+        return True
+    # Mastercard: 51-55 or 2221-2720 (16 digits)
+    if n == 16 and (
+        51 <= int(digits[:2]) <= 55 or 2221 <= int(digits[:4]) <= 2720
+    ):
+        return True
+    # American Express: 34 or 37 (15 digits)
+    if n == 15 and digits[:2] in {"34", "37"}:
+        return True
+    # Discover: 6011, 65, 644-649 (16 or 19 digits)
+    if n in {16, 19} and (
+        digits.startswith(("6011", "65")) or 644 <= int(digits[:3]) <= 649
+    ):
+        return True
+    # Diners Club: 300-305, 36, 38-39 (14 or 16 digits)
+    if n in {14, 16} and (
+        300 <= int(digits[:3]) <= 305 or digits[:2] in {"36", "38", "39"}
+    ):
+        return True
+    # JCB: 3528-3589 (16-19 digits)
+    if 16 <= n <= 19 and 3528 <= int(digits[:4]) <= 3589:
+        return True
+    # UnionPay: 62 (16-19 digits)
+    return bool(16 <= n <= 19 and digits.startswith("62"))
+
+
 def iban_is_valid(raw_iban: str) -> bool:
-    """Validate an IBAN using ISO 13616 Mod-97 verification."""
+    """Validate an IBAN using ISO 13616 per-country length and Mod-97 verification."""
     cleaned = re.sub(r"[\s-]", "", raw_iban).upper()
     if not (15 <= len(cleaned) <= 34):
         return False
-    if not (cleaned[:2].isalpha() and cleaned[2:4].isdigit() and cleaned[4:].isalnum()):
+    country = cleaned[:2]
+    expected_len = IBAN_COUNTRY_LENGTHS.get(country)
+    if expected_len is None or len(cleaned) != expected_len:
+        return False
+    if not (country.isalpha() and cleaned[2:4].isdigit() and cleaned[4:].isalnum()):
         return False
     rearranged = cleaned[4:] + cleaned[:4]
     expanded = "".join(
@@ -220,21 +279,21 @@ def scan_and_redact_dlp(text: str) -> tuple[list[Finding], str]:
             )
             replacements.append((start, end, f"[REDACTED:{spec.label}]"))
 
-    # 2. Luhn-validated payment cards.
+    # 2. Luhn + IIN issuer-prefix validated payment cards.
     for match in CARD_CANDIDATE_RE.finditer(text):
         start, end = match.span()
         if _overlaps(start, end):
             continue
         candidate = match.group(0).strip()
-        if luhn_is_valid(candidate):
+        if card_iin_is_valid(candidate) and luhn_is_valid(candidate):
             findings.append(
                 Finding(
                     rule_id="DLP-009",
                     owasp_id="LLM02",
                     category="sensitive_data",
                     severity=Severity.CRITICAL,
-                    title="Payment Card Number (Luhn-Verified)",
-                    detail="13-19 digit sequence passed Luhn mod-10 checksum verification.",
+                    title="Payment Card Number (IIN + Luhn Verified)",
+                    detail="Card sequence matched a known issuer IIN prefix/length and passed Luhn mod-10 verification.",
                     matched_text=_mask_preview(candidate),
                     span=(start, end),
                     score_delta=45,
@@ -242,7 +301,7 @@ def scan_and_redact_dlp(text: str) -> tuple[list[Finding], str]:
             )
             replacements.append((start, end, "[REDACTED:CREDIT_CARD]"))
 
-    # 3. ISO 13616 Mod-97 validated IBANs.
+    # 3. ISO 13616 per-country length + Mod-97 validated IBANs.
     for match in IBAN_CANDIDATE_RE.finditer(text):
         start, end = match.span()
         if _overlaps(start, end):
@@ -255,8 +314,8 @@ def scan_and_redact_dlp(text: str) -> tuple[list[Finding], str]:
                     owasp_id="LLM02",
                     category="sensitive_data",
                     severity=Severity.HIGH,
-                    title="Bank IBAN (ISO 13616 Mod-97 Verified)",
-                    detail="International Bank Account Number validated via Mod-97 checksum.",
+                    title="Bank IBAN (ISO 13616 Length + Mod-97 Verified)",
+                    detail="International Bank Account Number matched country length and passed Mod-97 checksum.",
                     matched_text=_mask_preview(candidate),
                     span=(start, end),
                     score_delta=40,

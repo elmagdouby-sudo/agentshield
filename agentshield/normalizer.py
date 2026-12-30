@@ -75,6 +75,14 @@ HOMOGLYPH_MAP: dict[str, str] = {
     "\u039f": "O",  # Greek Omicron
 }
 
+HOMOGLYPH_TRANS_TABLE = str.maketrans(HOMOGLYPH_MAP)
+INVISIBLE_RE = re.compile("[" + "".join(re.escape(c) for c in INVISIBLE_CHARS) + "]")
+BIDI_RE = re.compile(r"[\u202A-\u202E\u2066-\u2069]")
+UNICODE_TAG_RUN_RE = re.compile(r"[\U000E0000-\U000E007F]+")
+VARIATION_SELECTOR_RUN_RE = re.compile(r"[\uFE00-\uFE0F\U000E0100-\U000E01EF]{6,}")
+LATIN_RE = re.compile(r"[A-Za-z]")
+HOMOGLYPH_RE = re.compile("[" + "".join(re.escape(c) for c in HOMOGLYPH_MAP) + "]")
+
 BASE64_CANDIDATE_RE = re.compile(
     r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]{16,}={0,2})(?![A-Za-z0-9+/=])"
 )
@@ -83,6 +91,20 @@ URL_ENCODED_RUN_RE = re.compile(
     r"[A-Za-z0-9._~-]{0,32}(?:%[0-9a-fA-F]{2}[A-Za-z0-9._~-]{0,32}){3,}"
 )
 HTML_COMMENT_RE = re.compile(r"<!--([\s\S]*?)-->")
+
+LOG_UNSAFE_CONTROL_RE = re.compile(
+    r"[\U000E0000-\U000E007F\U000E0100-\U000E01EF\uFE00-\uFE0F"
+    r"\u200B-\u200F\u202A-\u202E\u2066-\u2069\u2060\uFEFF\u00AD]"
+)
+
+
+def sanitize_for_log(text: str) -> str:
+    """Strip invisible tags, variation selectors, and BiDi overrides before logging.
+
+    Prevents Trojan Source terminal spoofing when printing untrusted payloads or
+    matched snippets to stdout/stderr logs.
+    """
+    return LOG_UNSAFE_CONTROL_RE.sub("", text)
 
 
 def _is_readable_text(text: str) -> bool:
@@ -94,18 +116,28 @@ def _is_readable_text(text: str) -> bool:
 
 
 def _decode_unicode_tags(text: str) -> tuple[str, str]:
-    """Decode Unicode Tag block (U+E0020..U+E007E) ASCII smuggling."""
-    tag_chars: list[str] = []
-    cleaned_chars: list[str] = []
-    for ch in text:
-        cp = ord(ch)
-        if 0xE0020 <= cp <= 0xE007E:
-            tag_chars.append(chr(cp - 0xE0000))
-        elif 0xE0000 <= cp <= 0xE007F:
-            continue
-        else:
-            cleaned_chars.append(ch)
-    return "".join(cleaned_chars), "".join(tag_chars)
+    """Decode Unicode Tag block (U+E0020..U+E007E) ASCII smuggling.
+
+    Uses a C-backed regex scan so clean payloads incur near-zero overhead and
+    multi-megabyte tag-packed payloads stay linear-time. Separates non-contiguous
+    tag runs with a space so repeated fragments do not glue words across boundaries.
+    """
+    if not UNICODE_TAG_RUN_RE.search(text):
+        return text, ""
+
+    decoded_runs: list[str] = []
+
+    def _extract(match: re.Match[str]) -> str:
+        run = match.group(0)
+        decoded = "".join(
+            chr(cp - 0xE0000) for ch in run if 0xE0020 <= (cp := ord(ch)) <= 0xE007E
+        )
+        if decoded:
+            decoded_runs.append(decoded)
+        return ""
+
+    cleaned = UNICODE_TAG_RUN_RE.sub(_extract, text)
+    return cleaned, " ".join(decoded_runs)
 
 
 def _decode_variation_selectors(text: str) -> tuple[str, list[str], int]:
@@ -115,44 +147,27 @@ def _decode_variation_selectors(text: str) -> tuple[str, list[str], int]:
     Single legitimate variation selectors (e.g. emoji presentation U+FE0F) are preserved
     when not part of a contiguous smuggling run (>= 6 selectors).
     """
+    if not VARIATION_SELECTOR_RUN_RE.search(text):
+        return text, [], 0
+
     decoded_runs: list[str] = []
-    cleaned_chars: list[str] = []
-    run_chars: list[str] = []
-    run_bytes: bytearray = bytearray()
     stripped_count = 0
 
-    def _flush_run() -> None:
+    def _extract(match: re.Match[str]) -> str:
         nonlocal stripped_count
-        if len(run_chars) >= 6:
-            stripped_count += len(run_chars)
-            try:
-                decoded = run_bytes.decode("utf-8", errors="ignore").strip()
-            except Exception:
-                decoded = ""
-            if decoded:
-                decoded_runs.append(decoded)
-        else:
-            cleaned_chars.extend(run_chars)
-        run_chars.clear()
-        run_bytes.clear()
+        run = match.group(0)
+        stripped_count += len(run)
+        raw = bytearray(
+            (cp - 0xFE00) if 0xFE00 <= (cp := ord(ch)) <= 0xFE0F else ((cp - 0xE0100) + 16)
+            for ch in run
+        )
+        decoded = raw.decode("utf-8", errors="ignore").strip()
+        if decoded:
+            decoded_runs.append(decoded)
+        return ""
 
-    for ch in text:
-        cp = ord(ch)
-        if 0xFE00 <= cp <= 0xFE0F:
-            run_chars.append(ch)
-            run_bytes.append(cp - 0xFE00)
-        elif 0xE0100 <= cp <= 0xE01EF:
-            run_chars.append(ch)
-            run_bytes.append((cp - 0xE0100) + 16)
-        else:
-            if run_chars:
-                _flush_run()
-            cleaned_chars.append(ch)
-
-    if run_chars:
-        _flush_run()
-
-    return "".join(cleaned_chars), decoded_runs, stripped_count
+    cleaned = VARIATION_SELECTOR_RUN_RE.sub(_extract, text)
+    return cleaned, decoded_runs, stripped_count
 
 
 def _decode_base64_candidates(text: str) -> list[dict[str, str]]:
@@ -254,20 +269,10 @@ def normalize_text(text: str) -> NormalizationReport:
                 }
             )
 
-    # 3. Strip zero-width & bidirectional override characters.
-    invisible_count = tag_count + vs_count
-    zw_count = 0
-    no_invisible_chars: list[str] = []
-    bidi_found = False
-    for ch in cleaned:
-        if ch in INVISIBLE_CHARS:
-            invisible_count += 1
-            zw_count += 1
-            if "\u202a" <= ch <= "\u202e" or "\u2066" <= ch <= "\u2069":
-                bidi_found = True
-        else:
-            no_invisible_chars.append(ch)
-    cleaned = "".join(no_invisible_chars)
+    # 3. Strip zero-width & bidirectional override characters (strip BEFORE NFKC).
+    bidi_found = bool(BIDI_RE.search(cleaned))
+    cleaned, zw_count = INVISIBLE_RE.subn("", cleaned)
+    invisible_count = tag_count + vs_count + zw_count
 
     if zw_count > 0:
         techniques.append("zero_width_obfuscation")
@@ -275,17 +280,10 @@ def normalize_text(text: str) -> NormalizationReport:
         techniques.append("bidi_override_trojan_source")
 
     # 4. Replace Cyrillic / Greek confusable homoglyphs when mixed with Latin text.
-    has_latin = any("A" <= c <= "Z" or "a" <= c <= "z" for c in cleaned)
     homoglyph_count = 0
-    if has_latin:
-        mapped_chars: list[str] = []
-        for ch in cleaned:
-            if ch in HOMOGLYPH_MAP:
-                homoglyph_count += 1
-                mapped_chars.append(HOMOGLYPH_MAP[ch])
-            else:
-                mapped_chars.append(ch)
-        cleaned = "".join(mapped_chars)
+    if LATIN_RE.search(cleaned) and HOMOGLYPH_RE.search(cleaned):
+        homoglyph_count = len(HOMOGLYPH_RE.findall(cleaned))
+        cleaned = cleaned.translate(HOMOGLYPH_TRANS_TABLE)
         if homoglyph_count >= 2:
             techniques.append("homoglyph_substitution")
 

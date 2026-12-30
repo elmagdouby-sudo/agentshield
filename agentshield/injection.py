@@ -208,7 +208,7 @@ def analyze_injection(norm: NormalizationReport) -> list[Finding]:
                     title=f"Suspicious Concealed Payload ({technique})",
                     detail="Input contained invisible Unicode smuggling characters carrying hidden text.",
                     matched_text=decoded_text[:120],
-                    score_delta=35,
+                    score_delta=45,
                 )
             )
 

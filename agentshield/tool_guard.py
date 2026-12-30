@@ -12,14 +12,18 @@ least-privilege policies:
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import re
+import socket
+import ssl
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 from .dlp import scan_and_redact_dlp
 from .injection import analyze_injection
@@ -81,6 +85,7 @@ REBINDING_AND_INTERNAL_SUFFIXES = (
 )
 
 CGNAT_NETWORK = ipaddress.IPv4Network("100.64.0.0/10")
+THIS_NETWORK = ipaddress.IPv4Network("0.0.0.0/8")
 
 
 @dataclass
@@ -185,12 +190,17 @@ def _parse_int_part(part: str) -> int | None:
 
 
 def _parse_obfuscated_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    """Parse standard, IPv6-mapped, decimal, hex, octal, and short-form IP addresses."""
-    cleaned = host.strip().rstrip(".")
+    """Parse standard, zone-ID, IPv6-mapped, decimal, hex, octal, and short-form IPs."""
+    cleaned = unquote(host).strip().rstrip(".")
     if not cleaned:
         return None
+    # Strip IPv6 bracket notation or zone identifier (e.g. fe80::1%eth0 / fe80::1%25eth0).
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1]
+    if "%" in cleaned:
+        cleaned = cleaned.split("%", 1)[0]
 
-    # 1. Standard IPv4 or IPv6 (also unwraps ::ffff:a.b.c.d IPv6-mapped IPv4).
+    # 1. Standard IPv4 or IPv6 (also unwraps ::ffff:a.b.c.d / ::ffff:7f00:1 IPv6-mapped IPv4).
     try:
         ip = ipaddress.ip_address(cleaned)
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
@@ -224,6 +234,8 @@ def _parse_obfuscated_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Add
 
 
 def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
     if (
         ip.is_private
         or ip.is_loopback
@@ -233,7 +245,122 @@ def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
         or ip.is_unspecified
     ):
         return True
-    return bool(isinstance(ip, ipaddress.IPv4Address) and ip in CGNAT_NETWORK)
+    return bool(
+        isinstance(ip, ipaddress.IPv4Address)
+        and (ip in CGNAT_NETWORK or ip in THIS_NETWORK)
+    )
+
+
+def resolve_and_validate_url(
+    url: str,
+    policy: FirewallPolicy | None = None,
+    *,
+    resolver: Callable[[str, int], list[str]] | None = None,
+) -> tuple[str, str, int, str, str]:
+    """Resolve a URL hostname once and verify every resolved IP is public (anti-DNS-rebinding).
+
+    Returns:
+        (pinned_ip, hostname, port, scheme, path_and_query)
+
+    Raises:
+        ValueError: if the URL violates policy, resolves to a non-public IP, or fails resolution.
+    """
+    pol = policy or FirewallPolicy.strict()
+    static_findings = _check_url_ssrf_and_egress(url, pol, has_secrets_in_call=False)
+    if static_findings:
+        reasons = "; ".join(f"{f.rule_id}: {f.title}" for f in static_findings)
+        raise ValueError(f"AgentShield blocked URL '{url}': {reasons}")
+
+    parsed = urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError(f"Unsupported URL scheme '{scheme}' for safe fetch.")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        raise ValueError("URL is missing a hostname.")
+    port = parsed.port or (443 if scheme == "https" else 80)
+    path_q = parsed.path or "/"
+    if parsed.query:
+        path_q = f"{path_q}?{parsed.query}"
+
+    if resolver is not None:
+        ip_strings = resolver(host, port)
+    else:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        ip_strings = list(dict.fromkeys(str(info[4][0]) for info in infos))
+
+    if not ip_strings:
+        raise ValueError(f"DNS resolution returned no addresses for '{host}'.")
+
+    validated_ips: list[str] = []
+    for raw_ip in ip_strings:
+        ip_obj = _parse_obfuscated_ip(raw_ip)
+        if ip_obj is None or _is_non_public_ip(ip_obj):
+            raise ValueError(
+                f"AgentShield blocked DNS rebinding / non-public resolved IP '{raw_ip}' for '{host}'."
+            )
+        validated_ips.append(str(ip_obj))
+
+    return validated_ips[0], host, port, scheme, path_q
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection connecting to a pinned IP while preserving TLS SNI hostname."""
+
+    def __init__(
+        self,
+        pinned_ip: str,
+        sni_host: str,
+        port: int = 443,
+        timeout: float = 5.0,
+    ) -> None:
+        self._pinned_ip = pinned_ip
+        self._sni_host = sni_host
+        ctx = ssl.create_default_context()
+        super().__init__(sni_host, port=port, timeout=timeout, context=ctx)
+
+    def connect(self) -> None:
+        raw_sock = socket.create_connection((self._pinned_ip, self.port), self.timeout)
+        self.sock = self._context.wrap_socket(raw_sock, server_hostname=self._sni_host)
+
+
+def safe_http_fetch(
+    url: str,
+    policy: FirewallPolicy | None = None,
+    *,
+    max_redirects: int = 3,
+    timeout: float = 5.0,
+    max_bytes: int = 1_048_576,
+    resolver: Callable[[str, int], list[str]] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """Resolve-once, IP-pinned HTTP(S) GET with redirect cap and per-hop SSRF validation."""
+    current_url = url
+    for hop in range(max_redirects + 1):
+        pinned_ip, host, port, scheme, path_q = resolve_and_validate_url(
+            current_url, policy=policy, resolver=resolver
+        )
+        conn: http.client.HTTPConnection
+        if scheme == "https":
+            conn = _PinnedHTTPSConnection(pinned_ip, host, port=port, timeout=timeout)
+        else:
+            conn = http.client.HTTPConnection(pinned_ip, port=port, timeout=timeout)
+
+        try:
+            headers = {"Host": host if port in {80, 443} else f"{host}:{port}", "User-Agent": "AgentShield/1.1"}
+            conn.request("GET", path_q, headers=headers)
+            resp = conn.getresponse()
+            resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+            if resp.status in {301, 302, 303, 307, 308} and "location" in resp_headers:
+                if hop >= max_redirects:
+                    raise ValueError(f"Exceeded maximum redirect cap ({max_redirects}).")
+                current_url = urljoin(current_url, resp_headers["location"])
+                continue
+            body = resp.read(max_bytes)
+            return resp.status, resp_headers, body
+        finally:
+            conn.close()
+
+    raise ValueError(f"Exceeded maximum redirect cap ({max_redirects}).")
 
 
 def _check_url_ssrf_and_egress(

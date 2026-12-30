@@ -24,6 +24,7 @@ from typing import Any, TextIO
 
 from ..firewall import AgentFirewall
 from ..models import Action, Finding, ToolCallResult
+from ..normalizer import sanitize_for_log
 
 JSONRPC_SECURITY_BLOCK_CODE = -32001
 
@@ -235,7 +236,8 @@ class MCPStdioProxy:
         self._lock = threading.Lock()
 
     def _log(self, text: str) -> None:
-        self.log_stream.write(f"[agentshield-mcp] {text}\n")
+        safe = sanitize_for_log(text)
+        self.log_stream.write(f"[agentshield-mcp] {safe}\n")
         self.log_stream.flush()
 
     def _write_client(self, payload: dict[str, Any]) -> None:

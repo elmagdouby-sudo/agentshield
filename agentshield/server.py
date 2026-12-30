@@ -56,7 +56,7 @@ class AgentShieldHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/api/health":
-            self._send_json({"status": "ok", "engine": "agentshield-python", "version": "1.0.0"})
+            self._send_json({"status": "ok", "engine": "agentshield-python", "version": "1.1.0"})
             return
         if self.path == "/api/scenarios":
             self._send_json({"scenarios": get_redteam_scenarios()})

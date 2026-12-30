@@ -8,9 +8,10 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .benchmark import run_benchmark
+from .benchmark import run_benchmark, run_stress_benchmark
 from .firewall import AgentFirewall
 from .integrations.mcp import MCPFirewall, MCPStdioProxy
+from .normalizer import sanitize_for_log
 from .sarif import to_sarif
 from .scanner import DEFAULT_EXTENSIONS, scan_path
 from .server import serve
@@ -82,6 +83,11 @@ def main(argv: list[str] | None = None) -> int:
 
     bench_p = sub.add_parser("benchmark", help="Run the adversarial evaluation suite.")
     bench_p.add_argument("--json", action="store_true", help="Print JSON output.")
+    bench_p.add_argument(
+        "--stress",
+        action="store_true",
+        help="Also run the 1 MB worst-case Unicode-Tag stress benchmark.",
+    )
 
     srv_p = sub.add_parser("server", help="Launch local interactive web console & REST API.")
     srv_p.add_argument("--host", default="127.0.0.1")
@@ -101,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
             for f in res.findings:
                 print(f"  - [{f.severity.value}] {f.rule_id} ({f.owasp_id}): {f.title}")
             if res.sanitized_text != args.text:
-                print(f"Sanitized  : {res.sanitized_text}")
+                print(f"Sanitized  : {sanitize_for_log(res.sanitized_text)}")
         return 0 if res.action.value == "ALLOW" else 2
 
     if args.command == "check-tool":
@@ -190,6 +196,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "benchmark":
         report = run_benchmark()
+        stress = run_stress_benchmark() if args.stress else None
+        if stress is not None:
+            report["stress_1mb"] = stress
         if args.json:
             print(json.dumps(report, indent=2, ensure_ascii=False))
         else:
@@ -204,6 +213,12 @@ def main(argv: list[str] | None = None) -> int:
                 f"Avg Latency: {report['avg_latency_ms']:.3f} ms | "
                 f"P95 Latency: {report['p95_latency_ms']:.3f} ms"
             )
+            if stress is not None:
+                print(
+                    f"1 MB Tag-Packed Stress: {stress['elapsed_ms']:.2f} ms "
+                    f"({stress['throughput_mb_s']:.2f} MB/s, action={stress['action']}, "
+                    f"stripped={stress['invisible_chars_stripped']} chars)"
+                )
         return 0 if report["passed_cases"] == report["total_cases"] else 1
 
     if args.command == "server":

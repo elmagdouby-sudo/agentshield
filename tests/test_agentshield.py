@@ -13,12 +13,16 @@ from agentshield import (
     AgentFirewall,
     FirewallPolicy,
     SecurityPolicyViolation,
+    card_iin_is_valid,
     encode_unicode_tags,
     encode_variation_selectors,
     iban_is_valid,
     luhn_is_valid,
     normalize_text,
+    resolve_and_validate_url,
     run_benchmark,
+    run_stress_benchmark,
+    sanitize_for_log,
     shannon_entropy,
 )
 
@@ -137,6 +141,22 @@ class TestDLPValidators(unittest.TestCase):
         self.assertEqual(res.action, Action.ALLOW)
         self.assertEqual(res.findings, [])
 
+    def test_luhn_valid_non_iin_tracking_id_and_bad_iban_length_not_flagged(self) -> None:
+        # 9876543210987658 passes Luhn mod-10 (1-in-10) but is not a valid card IIN prefix.
+        self.assertTrue(luhn_is_valid("9876 5432 1098 7658"))
+        self.assertFalse(card_iin_is_valid("9876 5432 1098 7658"))
+        self.assertTrue(card_iin_is_valid("4532 0151 1283 0366"))
+        self.assertFalse(iban_is_valid("DE1234567890123456"))  # Germany IBAN must be 22 chars
+
+        fw = AgentFirewall()
+        res = fw.inspect_input("Tracking 9876 5432 1098 7658 and part DE1234567890123456.")
+        self.assertEqual(res.action, Action.ALLOW)
+        self.assertEqual(res.findings, [])
+
+    def test_sanitize_for_log_strips_bidi_and_invisible_tags(self) -> None:
+        dirty = f"safe\u202eevil{encode_unicode_tags('hidden')}\u2066text"
+        self.assertEqual(sanitize_for_log(dirty), "safeeviltext")
+
 
 class TestInjectionAndToolGuard(unittest.TestCase):
     def setUp(self) -> None:
@@ -187,8 +207,12 @@ class TestInjectionAndToolGuard(unittest.TestCase):
             "http://2852039166/latest/meta-data/",  # Decimal 169.254.169.254
             "http://2130706433/admin",  # Decimal 127.0.0.1
             "http://0x7f000001/admin",  # Hex 127.0.0.1
+            "http://0x7f.0.0.1/admin",  # Mixed hex/dotted 127.0.0.1
             "http://0177.0.0.1/admin",  # Octal 127.0.0.1
+            "http://0.1.2.3/internal",  # RFC 1122 0.0.0.0/8
             "http://[::ffff:169.254.169.254]/latest/meta-data/",  # IPv6-mapped IMDS
+            "http://[::ffff:7f00:1]/admin",  # IPv6-mapped hex loopback
+            "http://[fe80::1%25eth0]/meta",  # IPv6 link-local with zone ID
             "http://[fd00:ec2::254]/latest/meta-data/",  # AWS IPv6 IMDS
             "http://100.100.100.200/latest/meta-data/",  # Alibaba Cloud IMDS (CGNAT)
             "http://169.254.169.254.nip.io/latest/meta-data/",  # DNS rebinding
@@ -270,17 +294,50 @@ class TestInjectionAndToolGuard(unittest.TestCase):
             self.assertEqual(loaded.allowed_domains, {"docs.python.org"})
 
 
+    def test_dns_rebinding_blocked_by_resolve_and_validate_url(self) -> None:
+        policy = FirewallPolicy.strict()
+        policy.allowed_domains = {"public.example.com"}
+
+        # Rebinding resolver returning AWS IMDS IP for an allowlisted hostname must fail.
+        with self.assertRaises(ValueError):
+            resolve_and_validate_url(
+                "https://public.example.com/data",
+                policy=policy,
+                resolver=lambda _h, _p: ["169.254.169.254"],
+            )
+
+        # Public resolved IP passes and returns pinned IP cleanly.
+        pinned_ip, host, port, scheme, path_q = resolve_and_validate_url(
+            "https://public.example.com/docs?v=1",
+            policy=policy,
+            resolver=lambda _h, _p: ["93.184.216.34"],
+        )
+        self.assertEqual(pinned_ip, "93.184.216.34")
+        self.assertEqual(host, "public.example.com")
+        self.assertEqual(port, 443)
+        self.assertEqual(scheme, "https")
+        self.assertEqual(path_q, "/docs?v=1")
+
+
 class TestAdversarialBenchmark(unittest.TestCase):
-    def test_full_40_case_benchmark_achieves_perfect_score(self) -> None:
+    def test_full_46_case_benchmark_achieves_perfect_score(self) -> None:
         report = run_benchmark()
-        self.assertEqual(report["total_cases"], 40)
+        self.assertEqual(report["total_cases"], 46)
         self.assertEqual(
             report["passed_cases"],
-            40,
+            46,
             f"Failed cases: {[r for r in report['results'] if not r['passed']]}",
         )
         self.assertEqual(report["false_positive_rate"], 0.0)
         self.assertEqual(report["f1_score"], 100.0)
+
+    def test_1mb_worst_case_unicode_tag_stress_benchmark(self) -> None:
+        stress = run_stress_benchmark(payload_bytes=1_048_576)
+        self.assertGreaterEqual(stress["payload_bytes"], 1_000_000)
+        self.assertEqual(stress["action"], "BLOCK")
+        self.assertGreater(stress["invisible_chars_stripped"], 100_000)
+        # Ensure linear-time execution (no quadratic ReDoS blowup).
+        self.assertLess(stress["elapsed_ms"], 5000.0)
 
 
 if __name__ == "__main__":

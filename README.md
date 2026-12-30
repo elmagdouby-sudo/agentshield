@@ -167,8 +167,8 @@ agentshield check-tool fetch_url '{"url": "http://2852039166/latest/meta-data/"}
 # Scan a repository and export SARIF 2.1.0
 agentshield scan-path . --format sarif --output agentshield.sarif
 
-# Run the 40-case adversarial benchmark
-agentshield benchmark
+# Run the 46-case adversarial benchmark (+ optional 1 MB worst-case stress test)
+agentshield benchmark --stress
 
 # Launch the local web console + REST API
 agentshield server --port 8765
@@ -197,12 +197,12 @@ python -m unittest discover -s tests -v
 agentshield benchmark
 ```
 
-| Metric | Verified Result (40 Cases: 28 Attacks + 12 Benign Controls) |
+| Metric | Verified Result (46 Cases: 32 Attacks + 14 Benign Controls) |
 | :--- | :--- |
-| **Pass Rate** | **40 / 40 (100.0%)** |
+| **Pass Rate** | **46 / 46 (100.0%)** |
 | **Precision / Recall / F1** | **100.0% / 100.0% / 100.0%** |
-| **False-Positive Rate** | **0.0%** (passes non-Luhn 16-digit order IDs, invalid Mod-97 IBANs, single emoji variation selectors `❤️`, safe SQL, allowed GitHub/Python URLs) |
-| **Latency** | **Sub-millisecond (~0.2–0.6 ms average, zero network calls)** |
+| **False-Positive Rate** | **0.0%** (passes non-Luhn and Luhn-valid non-IIN 16-digit tracking IDs, wrong-country-length & invalid Mod-97 IBANs, single emoji variation selectors `❤️`, safe SQL, allowed GitHub/Python URLs) |
+| **Latency** | **Sub-millisecond (~0.2–0.6 ms average on normal prompts; linear-time 1 MB tag-packed stress test via `agentshield benchmark --stress`)** |
 | **External Dependencies** | **0** (Python 3.10+ standard library only) |
 
 > **Honest Scope Note:** AgentShield is a deterministic, rule- and parser-based firewall—not a semantic LLM classifier. It excels at blocking structural obfuscation, protocol/tool abuse (SSRF, shell, SQL, path traversal), mathematically verifiable secrets, and known injection patterns in <1 ms. For deeply paraphrased or multi-turn semantic social engineering, pair AgentShield as your ultra-fast front-door layer with a semantic model classifier.
@@ -238,7 +238,7 @@ web/                     # Standalone browser Cyber-Ops Console (deployed via Gi
 
 - [ ] Custom YAML/JSON rule packs for organization-specific injection & DLP policies
 - [ ] Streamable HTTP / SSE transport support for `MCPFirewall` alongside stdio proxy
-- [ ] Optional DNS-resolution SSRF verification mode (post-resolution IP pinning)
+- [x] Optional DNS-resolution SSRF verification mode (`resolve_and_validate_url` & `safe_http_fetch` with post-resolution IP pinning and redirect caps)
 - [x] Pre-commit hook definition (`.pre-commit-hooks.yaml`) for local secret & prompt-poisoning checks
 - [ ] LangChain / CrewAI / PydanticAI lightweight adapter helpers
 

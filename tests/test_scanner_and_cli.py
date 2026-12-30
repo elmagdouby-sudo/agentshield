@@ -88,8 +88,8 @@ class TestScannerSarifAndCLI(unittest.TestCase):
                 rc_bench = cli_main(["benchmark", "--json"])
             self.assertEqual(rc_bench, 0)
             bench_data = json.loads(buf4.getvalue())
-            self.assertEqual(bench_data["total_cases"], 40)
-            self.assertEqual(bench_data["passed_cases"], 40)
+            self.assertEqual(bench_data["total_cases"], 46)
+            self.assertEqual(bench_data["passed_cases"], 46)
 
 
 if __name__ == "__main__":

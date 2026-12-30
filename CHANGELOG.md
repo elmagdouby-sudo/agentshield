@@ -5,6 +5,20 @@ All notable changes to **AgentShield** (`agentshield-zero`) will be documented i
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-30
+
+Thanks to `@pixelnotestudio` on Dev.to for the detailed SSRF, DLP, BiDi logging, and worst-case benchmarking review!
+
+### Added
+- **Anti-DNS-Rebinding Pinned Fetch (`resolve_and_validate_url` & `safe_http_fetch`):** Resolves hostnames once via `socket.getaddrinfo()`, verifies every resolved address against all non-public/IMDS/CGNAT/`0.0.0.0/8`/IPv6-mapped ranges, connects directly to the pinned IP (preserving `Host` header and TLS SNI), and re-validates every HTTP redirect up to a 3-hop cap.
+- **Hardened IP Parsing:** Added explicit `0.0.0.0/8` (RFC 1122) blocking, IPv6 zone-ID stripping (`[fe80::1%eth0]` / `[fe80::1%25eth0]`), and regression tests for mixed hex/dotted forms (`0x7f.0.0.1`) and hex IPv6-mapped loopback (`[::ffff:7f00:1]`).
+- **Stricter Payment Card & IBAN False-Positive Reduction:** Added `card_iin_is_valid()` (Visa, Mastercard, Amex, Discover, Diners, JCB, UnionPay prefixes & lengths) alongside Luhn mod-10, plus `IBAN_COUNTRY_LENGTHS` (80+ official ISO 13616 per-country lengths) inside `iban_is_valid()`.
+- **BiDi-Safe Terminal Logging (`sanitize_for_log`):** Strips Unicode Tags, Variation Selectors, zero-width characters, and BiDi Trojan Source overrides (`U+202A..U+202E`, `U+2066..U+2069`) before emitting CLI and `MCPStdioProxy` logs.
+- **1 MB Worst-Case Stress Benchmark (`run_stress_benchmark` & `agentshield benchmark --stress`):** Benchmarks full pipeline throughput on a 1 MB payload densely packed with invisible Unicode Tags (~650 ms, linear-time, zero ReDoS), alongside expanding the adversarial benchmark to **46 cases** (32 attacks + 14 benign controls).
+
+### Fixed
+- Fixed a multi-run Unicode Tag word-gluing edge case discovered by the 1 MB stress test (non-contiguous tag runs now separate cleanly across boundaries) and replaced Python per-character normalization loops with C-backed `str.translate` and compiled regex fast paths (~2x faster normal prompt latency).
+
 ## [1.0.0] - 2026-12-29
 
 ### Added
