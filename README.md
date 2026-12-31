@@ -13,6 +13,10 @@ AgentShield sits between untrusted inputs (user prompts, RAG documents, MCP serv
 
 👉 **[Try the Interactive Cyber-Ops Console in your browser (zero install)](https://elmagdouby-sudo.github.io/agentshield/)**
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/elmagdouby-sudo/agentshield/main/docs/assets/agentshield-demo.gif" alt="AgentShield 20-second demo: sub-millisecond MCP stdio firewall blocking SSRF and redacting leaked credentials" width="860" />
+</p>
+
 ---
 
 ## Why AgentShield?
