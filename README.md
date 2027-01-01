@@ -6,6 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](pyproject.toml)
 [![Live Console](https://img.shields.io/badge/demo-live%20console-blueviolet.svg)](https://elmagdouby-sudo.github.io/agentshield/)
+[![AgentShield MCP server](https://glama.ai/mcp/servers/elmagdouby-sudo/agentshield/badges/score.svg)](https://glama.ai/mcp/servers/elmagdouby-sudo/agentshield)
 
 **Zero-dependency, sub-millisecond security firewall for AI agents, OpenAI Agents SDK, and Model Context Protocol (MCP) servers.**
 
@@ -261,6 +262,17 @@ AgentShield originally began as a submission to **GenHacks** under the **AI, Age
 - **Languages & Runtime:** Python 3.10+ (standard library only), Vanilla HTML5, CSS3, ES Modules JavaScript.
 - **Standards Referenced:** OWASP Top 10 for LLM Applications, ISO 13616 (IBAN Mod-97), Luhn Mod-10 checksum, Unicode Technical Standard #39 (Confusables, Tag Block & Variation Selectors), SARIF 2.1.0, and Model Context Protocol (MCP) JSON-RPC 2.0.
 - **AI Tools Used:** Assisted with code authoring, adversarial test-case design, and documentation drafting using Google Gemini / Antigravity AI coding assistant. All architecture decisions, automated tests, benchmarks, and live demos were verified locally and in CI.
+
+## Glama MCP Directory & Inspector
+
+AgentShield is listed in the [Glama MCP Server Directory](https://glama.ai/mcp/servers/elmagdouby-sudo/agentshield) (`https://glama.ai/mcp/servers`). On the Glama listing page you can:
+
+- Browse server metadata and check its quality score
+- Test MCP tool interactions online using the [Glama MCP Inspector](https://glama.ai/mcp/inspector)
+
+<a href="https://glama.ai/mcp/servers/elmagdouby-sudo/agentshield">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/elmagdouby-sudo/agentshield/badge" alt="AgentShield MCP server" />
+</a>
 
 ## License
 
