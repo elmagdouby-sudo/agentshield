@@ -7,6 +7,8 @@
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](pyproject.toml)
 [![Live Console](https://img.shields.io/badge/demo-live%20console-blueviolet.svg)](https://elmagdouby-sudo.github.io/agentshield/)
 [![AgentShield MCP server](https://glama.ai/mcp/servers/elmagdouby-sudo/agentshield/badges/score.svg)](https://glama.ai/mcp/servers/elmagdouby-sudo/agentshield)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-elmagdouby-sudo-agentshield-1079f72f/badge.svg)](https://www.tensorblock.co/mcp/servers/github-elmagdouby-sudo-agentshield-1079f72f)
+
 
 **Zero-dependency, sub-millisecond security firewall for AI agents, OpenAI Agents SDK, and Model Context Protocol (MCP) servers.**
 
